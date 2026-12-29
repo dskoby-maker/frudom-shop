@@ -37,6 +37,32 @@ const mock = (port, fn) => http.createServer(fn).listen(port);
   r = await get('/robots.txt'); if (!/Disallow: \/pdf/.test(r.t)) fail.push('robots без /pdf');
   r = await get('/1c?redir=1'); if (r.s !== 301 || r.loc !== '/1c/?redir=1') fail.push('/1c при перенаправлении Тильды: ' + r.s + ' ' + r.loc);
   r = await get('/1c/?redir=1'); if (!/DOCS \/\?redir=1/.test(r.t)) fail.push('/1c/ запасной (GitHub) не сработал: ' + r.t.slice(0, 60)); else log('/1c → запасной GitHub ✓');
+  /* /contracts тоже всегда с Тильды */
+  r = await get('/contracts'); if (r.s !== 200 || !/TILDA-1C \/contracts/.test(r.t)) fail.push('/contracts не пропущен в Тильду: ' + r.s); else log('/contracts → Тильда ✓');
+  /* адреса прежнего сайта */
+  for (const [u, to] of [['/orehi', '/catalog/orehi-i-semena'], ['/sukhofrukty', '/catalog/suhofrukty'], ['/opt', '/dlya-biznesa'], ['/delivery', '/dostavka-i-oplata'], ['/return', '/vozvrat']]) { r = await get(u); if (r.s !== 301 || r.loc !== to) fail.push(u + ': перенаправление ' + r.s + ' ' + r.loc); }
+  /* информационные страницы: свой title, description, один H1, canonical, есть в sitemap; ссылки на сайте не битые */
+  const info = require('../lib/render.js').infoPaths(), smap = (await get('/sitemap.xml')).t, titles = {}, links = new Set();
+  for (const u of info.concat(['/', '/kontakty'])) {
+    r = await get(u); const tt = (r.t.match(/<title>(.*?)<\/title>/) || [])[1];
+    if (r.s !== 200) fail.push(u + ': код ' + r.s);
+    if (titles[tt]) fail.push(u + ': одинаковый title с ' + titles[tt]); titles[tt] = u;
+    if ((r.t.match(/<h1/g) || []).length !== 1) fail.push(u + ': H1 не один');
+    if (!r.t.includes('<link rel="canonical" href="https://frudom.ru' + u + '">')) fail.push(u + ': нет canonical');
+    if (!/<meta name="description" content="[^"]{50,}"/.test(r.t)) fail.push(u + ': нет описания');
+    if (!smap.includes('<loc>https://frudom.ru' + u + '</loc>')) fail.push(u + ': нет в sitemap');
+    for (const m of r.t.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)) { try { JSON.parse(m[1]); } catch (e) { fail.push(u + ': сломана разметка JSON-LD'); } }
+    for (const m of r.t.matchAll(/(?:href|src)="(\/[^"#?]*)/g)) if (!m[1].startsWith('//') && !/^\/catalog\/ovoshchi\/(morkov|luk-repchatyy)$|^\/catalog\/(suhofrukty|zamorozka)$/.test(m[1])) links.add(m[1]);   /* этих товаров нет в тестовой таблице */
+  }
+  for (const u of links) { r = await get(u); if (r.s !== 200) fail.push('битая ссылка ' + u + ': ' + r.s); }
+  log('информационные страницы: ' + info.length + ', ссылок проверено: ' + links.size + ' ✓');
+  /* заявка на поставку */
+  const lead = (port, b) => fetch('http://localhost:' + port + '/api/lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(async x => ({ s: x.status, j: await x.json() }));
+  let ld = await lead(3001, { name: '=HYPERLINK("x")', phone: '+7 999 111-22-33', text: 'картофель 100 кг', page: '/dlya-biznesa' });
+  const leadRows = (await (await fetch('http://localhost:8790/dump')).json()).sheets['Заявки с сайта'] || [];
+  if (!ld.j.ok || leadRows.length !== 2 || leadRows[1][4] !== 'картофель 100 кг' || leadRows[1][2][0] !== "'") fail.push('заявка не записана: ' + JSON.stringify([ld, leadRows])); else log('заявка на поставку → таблица ✓');
+  ld = await lead(3001, { phone: '12' }); if (ld.s !== 400) fail.push('заявка без телефона принята');
+  ld = await lead(3002, { phone: '+7 999 111-22-33' }); if (ld.j.ok) fail.push('таблица недоступна, а заявка показана как отправленная');
   /* реклама: фиды, картинки, robots */
   const yml = (await get('/feed/yandex.yml')).t, gf = (await get('/feed/google.xml')).t;
   if (!/<offer id="kartofel"[\s\S]*?<price>70\.35<\/price>/.test(yml) || !/<picture>https:\/\/frudom\.ru\/assets\/img\/(p|c)\//.test(yml)) fail.push('фид Яндекса: нет товара, цены или картинки');
@@ -70,7 +96,7 @@ const mock = (port, fn) => http.createServer(fn).listen(port);
     const ctx = await b.newContext({ viewport: { width: w, height: h } }), p = await ctx.newPage();
     p.on('pageerror', e => errs.push(name + ': ' + e.message));
     await p.route('**/fonts.googleapis.com/**', r => r.abort()); await p.route('**/fonts.gstatic.com/**', r => r.abort());
-    for (const u of ['/', '/catalog', '/catalog/ovoshchi', '/catalog/ovoshchi/kartofel', '/dostavka-i-oplata', '/kontakty']) {
+    for (const u of ['/', '/catalog', '/catalog/ovoshchi', '/catalog/ovoshchi/kartofel', '/dostavka-i-oplata', '/kontakty', '/dlya-biznesa', '/voprosy', '/poleznoe', '/poleznoe/skolko-ovoshchey-zakazat-dlya-kafe']) {
       await p.goto(B + u); await p.waitForLoadState('load');
       const sw = await p.evaluate(() => document.documentElement.scrollWidth); if (sw > w) fail.push(name + ' ' + u + ': прокрутка вбок ' + sw);
     }

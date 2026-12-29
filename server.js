@@ -44,12 +44,17 @@ const PORT = +process.env.PORT || 3000;
 const TILDA_ORIGIN = (process.env.TILDA_ORIGIN || 'https://project8349547.tilda.ws').replace(/\/$/, '');
 const DOCS_ORIGIN = (process.env.DOCS_ORIGIN || 'https://dskoby-maker.github.io/frudom-docs').replace(/\/$/, '');
 /* Страницы, которые остаются на Тильде и открываются через этот сервер как есть (frudom.ru/1c — генератор документов, frudom.ru/pdf — редактор PDF).
-   Свои добавить: TILDA_PATHS="/1c,/pdf,/ещё" в настройках сервера. */
-const TILDA_PATHS = (process.env.TILDA_PATHS || '/1c,/pdf').split(',').map(x => x.trim().replace(/\/+$/, '')).filter(x => /^\/[^/]/.test(x));
+   Свои добавить: TILDA_PATHS="/ещё" в настройках сервера.
+   /1c, /pdf и /contracts открываются с Тильды всегда, даже если настройка TILDA_PATHS их не содержит. */
+const TILDA_PATHS = ('/1c,/pdf,/contracts,' + (process.env.TILDA_PATHS || '')).split(',').map(x => x.trim().replace(/\/+$/, '')).filter(x => /^\/[^/]/.test(x));
 const isTilda = p => TILDA_PATHS.some(t => p === t || p.startsWith(t + '/'));
 const SITE_URL = (process.env.SITE_URL || 'https://frudom.ru').replace(/\/$/, ''), SITE_HOST = new URL(SITE_URL).hostname.toLowerCase();
 const TECH_HOST = h => /\.twc1\.net$/.test(h);
-const REDIRECTS = { '/magazin': '/catalog', '/where': '/kontakty', '/test': '/', '/index.html': '/', '/catalog/': '/catalog' };
+const REDIRECTS = { '/magazin': '/catalog', '/where': '/kontakty',
+  /* адреса прежнего сайта на Тильде */
+  '/orehi': '/catalog/orehi-i-semena', '/semena': '/catalog/orehi-i-semena', '/sukhofrukty': '/catalog/suhofrukty', '/yagody-sushenye': '/catalog/suhofrukty', '/tsukaty': '/catalog/suhofrukty', '/sladosty': '/catalog/suhofrukty',
+  '/products': '/catalog', '/opt': '/dlya-biznesa', '/coop': '/dlya-biznesa', '/delivery': '/dostavka-i-oplata', '/return': '/vozvrat', '/rabota': '/o-kompanii', '/success': '/',
+  '/test': '/', '/index.html': '/', '/catalog/': '/catalog' };
 const PUB = path.join(__dirname, 'public');
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.txt': 'text/plain; charset=utf-8' };
 
@@ -177,6 +182,20 @@ async function handle(req, res) {
       return send(req, res, 200, 'application/json', JSON.stringify(r && typeof r === 'object' ? r : { ok: false, error: 'сервер заказов не ответил' }), { 'cache-control': 'no-store' });
     } catch (e) { console.error('Заказ не отправлен:', e.message); return send(req, res, 502, 'application/json', JSON.stringify({ ok: false, error: 'сервер заказов не ответил' })); }
   }
+  /* заявка на поставку: лист «Заявки с сайта» + письмо владельцу. Старый Code.gs на незнакомое действие отвечает ok:true,
+     поэтому успехом считаем только ответ с lead:true — иначе посетитель увидит телефон, а заявка не потеряется молча */
+  if (p === '/api/lead' && req.method === 'POST') {
+    const J = (code, o) => send(req, res, code, 'application/json', JSON.stringify(o), { 'cache-control': 'no-store' });
+    if (tooMany('lead ' + clientIp(req))) return J(429, { ok: false, error: 'слишком много заявок подряд' });
+    if (!/application\/json/.test(req.headers['content-type'] || '')) return J(415, { ok: false, error: 'неверный запрос' });
+    let l; try { const b = JSON.parse(await readBody(req, 20000)) || {}; l = { name: s_(b.name, 100) || '', phone: s_(b.phone, 40) || '', text: s_(b.text, 1000) || '', page: s_(b.page, 200) || '', src: s_(b.src, 300) || '', hp: s_(b.hp, 50) || '' }; }
+    catch (e) { return J(400, { ok: false, error: 'неверный запрос' }); }
+    if (l.hp) return J(200, { ok: true });
+    delete l.hp;
+    if (l.phone.replace(/\D/g, '').length < 10) return J(400, { ok: false, error: 'укажите телефон' });
+    try { const r = await D.sendLead(l); if (!r || r.lead !== true) throw new Error((r && r.error) || 'в таблице старая версия Code.gs — обновите её'); return J(200, { ok: true }); }
+    catch (e) { console.error('Заявка не отправлена:', e.message); return J(502, { ok: false, error: 'сервер заявок не ответил' }); }
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(req, res, 405, 'text/plain; charset=utf-8', 'Method not allowed');
 
   if (p.startsWith('/assets/')) {
@@ -218,6 +237,8 @@ async function handle(req, res) {
     if (c && !m[2] && cat.items.some(x => x.cs === m[1])) return html(req, res, R.pageCategory(cat, c));
     if (c && m[2]) { const it = cat.items.find(x => x.cs === m[1] && x.slug === m[2]); if (it) return html(req, res, R.pageProduct(cat, it)); }
   }
+  const info = R.pageInfo(p, cat);
+  if (info) return html(req, res, info);
   return html(req, res, R.page404(cat), 404);
 }
 

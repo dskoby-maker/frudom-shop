@@ -285,6 +285,18 @@
     toast(n ? 'В корзине: ' + n + ' ' + pl(n, ['позиция', 'позиции', 'позиций']) + (miss.length ? '. Нет в каталоге: ' + miss.join(', ') : '') : 'Этих товаров сейчас нет в каталоге');
   }
 
+  /* заявка на поставку */
+  document.querySelectorAll('form[data-lead]').forEach(fm => fm.addEventListener('submit', e => {
+    e.preventDefault();
+    const el = fm.elements, b = fm.querySelector('button'), out = fm.querySelector('.lres'), txt = b.textContent;
+    if (el.phone.value.replace(/\D/g, '').length < 10) { out.textContent = 'Укажите телефон, чтобы мы могли ответить'; el.phone.focus(); return; }
+    b.disabled = true; b.textContent = 'Отправляем…'; out.textContent = '';
+    fetch('/api/lead', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: el.name.value, phone: el.phone.value, text: el.text.value, hp: el.hp.value, page: location.pathname, src: srcStr() }) })
+      .then(r => r.json()).then(r => { if (!r.ok) throw new Error(r.error); goal('lead_sent'); fm.reset(); out.textContent = 'Заявка отправлена. Менеджер свяжется с вами в рабочее время.'; })
+      .catch(() => { out.textContent = 'Не удалось отправить заявку. Позвоните +7 999 833-05-53.'; })
+      .finally(() => { b.disabled = false; b.textContent = txt; });
+  }));
+
   /* место доставки и срок */
   function setZone(v) { zone = v; sv('fs_zone', v); if ($('locName')) $('locName').textContent = v === 'msk' ? 'Москва' : 'Московская обл.'; if ($('locMenu')) $('locMenu').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.z === v)); }
   if ($('loc')) {

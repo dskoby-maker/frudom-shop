@@ -7,6 +7,7 @@
  * Что умеет:
  *   ?action=shopCatalog            — отдаёт товары с листа «Витрина» (где «Показывать» = да)
  *   POST {action:"shopOrder", ...} — принимает заказ, пишет строку на лист «Заказы с сайта» и шлёт письмо владельцу
+ *   POST {action:"shopLead", lead} — заявка на поставку: строка на лист «Заявки с сайта» и письмо владельцу
  *   POST {action:"shopMail", key, to, subject, text, html} — письмо покупателю (код входа в личный кабинет).
  *        Ключ key сайт присылает сам; первый присланный ключ запоминается (свойство MAIL_KEY), чужой ключ — отказ.
  *        Если сайт переехал или ключ сменился: Apps Script → Настройки проекта → Свойства скрипта → удалить MAIL_KEY.
@@ -27,6 +28,7 @@ function handle_(p) {
   try {
     if (p.action === 'shopCatalog') return shopCatalog_();
     if (p.action === 'shopOrder') return shopOrder_(p);
+    if (p.action === 'shopLead') return shopLead_(p);
     if (p.action === 'shopMail') return shopMail_(p);
     return { ok: true, shop: 'frudom', hint: 'используйте action=shopCatalog' };
   } catch (e) { return { ok: false, error: String(e && e.message || e).slice(0, 200) }; }
@@ -168,6 +170,23 @@ function shopOrder_(p) {
 }
 
 
+
+/* ===== Заявка на поставку с формы сайта ===== */
+const SHOP_LEADS = 'Заявки с сайта', SHOP_LEAD_COLS = ['Время', 'Статус', 'Имя / компания', 'Телефон', 'Что нужно', 'Страница', 'Откуда пришёл'];
+function shopLead_(p) {
+  const l = (p.lead && typeof p.lead === 'object') ? p.lead : {}, phone = str_(l.phone, 40);
+  if (phone.replace(/\D/g, '').length < 10) return orderErr_('укажите телефон', 'contacts');
+  const lock = LockService.getScriptLock(); lock.waitLock(25000);
+  let row;
+  try {
+    const ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SHOP_LEADS) || ss.insertSheet(SHOP_LEADS);
+    if (sh.getLastRow() === 0) { sh.getRange(1, 1, 1, SHOP_LEAD_COLS.length).setValues([SHOP_LEAD_COLS]); sh.setFrozenRows(1); }
+    row = [Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd.MM.yyyy HH:mm'), 'Новая', str_(l.name, 100), phone, str_(l.text, 1000), str_(l.page, 200), str_(l.src, 300)];
+    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row.map(cell_)]);
+  } finally { lock.releaseLock(); }
+  try { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Заявка на поставку с сайта — ' + phone, SHOP_LEAD_COLS.map((h, i) => h + ': ' + row[i]).join('\n')); } catch (x) {}
+  return { ok: true, lead: true };
+}
 
 /* ===== Письмо покупателю (код входа в личный кабинет) ===== */
 function shopMail_(p) {
