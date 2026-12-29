@@ -9,7 +9,12 @@ const ok = (c, m) => { if (!c) fail.push(m); };
 
 (async () => {
   run('test/server.js');
-  run('server.js', { PORT: 3011, GS_URL: 'http://localhost:8790/api', ORDERS_DB: path.join(TMP, 'o.db') });
+  /* таблица со старым Code.gs: действия shopLead ещё нет (отвечает ok:true без lead) — заявка должна уйти письмом */
+  const oldGs = require('http').createServer((q, s) => { let b = ''; q.on('data', d => b += d); q.on('end', async () => {
+    s.setHeader('content-type', 'application/json');
+    if (/"shopLead"/.test(b)) return s.end(JSON.stringify({ ok: true, shop: 'frudom', hint: 'используйте action=shopCatalog' }));
+    try { const x = await fetch('http://localhost:8790' + q.url, q.method === 'POST' ? { method: 'POST', body: b } : {}); s.end(await x.text()); } catch (e) { s.statusCode = 502; s.end('{}'); } }); }).listen(8795); oldGs.unref();
+  run('server.js', { PORT: 3011, GS_URL: 'http://localhost:8795/api', ORDERS_DB: path.join(TMP, 'o.db') });
   for (let i = 0; i < 40; i++) { await sleep(250); try { const h = await (await fetch(B + '/health')).json(); if (h.db === 'ok') break; } catch (e) {} }
   const H = { origin: B, 'content-type': 'application/x-www-form-urlencoded' };
   const req = (u, o) => fetch(B + u, Object.assign({ redirect: 'manual' }, o || {})).then(async r => ({ s: r.status, t: await r.text(), c: r.headers.get('set-cookie'), loc: r.headers.get('location') }));
@@ -22,6 +27,10 @@ const ok = (c, m) => { if (!c) fail.push(m); };
   const o1 = await order({ name: 'Анна', email: 'Anna@Test.ru', items: [{ n: 'Морковь', qty: 3, mode: 'kg' }], src: 'utm_source=yandex&utm_medium=cpc' });
   const o2 = await order({ name: 'Борис', email: 'boris@test.ru', items: [{ n: 'Кешью', qty: 1, mode: 'kg' }] });
   ok(o1.ok && o2.ok, 'заказы не приняты: ' + JSON.stringify([o1, o2]));
+
+  /* заявка на поставку при старом Code.gs → письмо; дальше тем же ключом уходит и код входа */
+  const ld = await (await fetch(B + '/api/lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Кафе', phone: '+7 900 555-44-33', text: 'лук 50 кг' }) })).json();
+  const lm = (await mails('info@frudom.ru')).pop(); ok(ld.ok && lm && /лук 50 кг/.test(lm.body), 'заявка не ушла письмом: ' + JSON.stringify([ld, lm])); log('заявка при старом скрипте → письмо');
 
   /* вход: код на почту */
   let r = await form('/account/login', { email: 'не почта' }); ok(r.s === 400, 'неверная почта должна давать 400');

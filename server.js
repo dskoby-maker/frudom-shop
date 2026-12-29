@@ -193,7 +193,17 @@ async function handle(req, res) {
     if (l.hp) return J(200, { ok: true });
     delete l.hp;
     if (l.phone.replace(/\D/g, '').length < 10) return J(400, { ok: false, error: 'укажите телефон' });
-    try { const r = await D.sendLead(l); if (!r || r.lead !== true) throw new Error((r && r.error) || 'в таблице старая версия Code.gs — обновите её'); return J(200, { ok: true }); }
+    try {
+      const r = await D.sendLead(l);
+      if (r && r.lead === true) return J(200, { ok: true });
+      if (r && !r.ok) throw new Error(r.error || 'таблица отказала');
+      /* в таблице старый Code.gs без shopLead: отправляем заявку письмом на почту магазина (ключ почты хранится в базе) */
+      if (!DB) throw new Error('в таблице старая версия Code.gs, а база не подключена');
+      const m = await D.sendMail({ key: await require('./lib/account.js').mailKeyOf(DB), to: R.ORG.email, subject: 'Заявка на поставку с сайта — ' + l.phone.replace(/[^\d+ ()-]/g, ''),
+        text: 'Имя / компания: ' + l.name + '\nТелефон: ' + l.phone + '\nЧто нужно: ' + l.text + '\nСтраница: ' + l.page + '\nОткуда пришёл: ' + l.src });
+      if (!m || !m.ok) throw new Error((m && m.error) || 'письмо не ушло');
+      return J(200, { ok: true });
+    }
     catch (e) { console.error('Заявка не отправлена:', e.message); return J(502, { ok: false, error: 'сервер заявок не ответил' }); }
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(req, res, 405, 'text/plain; charset=utf-8', 'Method not allowed');
